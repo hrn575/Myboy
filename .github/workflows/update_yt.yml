@@ -1,0 +1,62 @@
+name: Update YT M3U Playlist
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-playlist:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install yt-dlp
+        run: pip install -U yt-dlp
+
+      - name: Generate YT_Playlist.m3u
+        run: |
+          python3 - << 'PYEOF'
+          import subprocess, json
+
+          PLAYLIST_URL = "https://youtube.com/playlist?list=PLFTxEn3T6NpM"
+          OUTPUT_FILE = "YT_Playlist.m3u"
+
+          res = subprocess.run(["yt-dlp", "--flat-playlist", "-J", PLAYLIST_URL], capture_output=True, text=True)
+          data = json.loads(res.stdout) if res.returncode == 0 and res.stdout else {}
+          entries = data.get("entries", [])
+
+          lines = ["#EXTM3U\n"]
+          for entry in entries:
+              if not entry:
+                  continue
+              vid_id = entry.get("id")
+              title = entry.get("title", "Unknown Video").replace(",", " ")
+              if not vid_id:
+                  continue
+              watch_url = f"https://www.youtube.com/watch?v={vid_id}"
+              s_res = subprocess.run(["yt-dlp", "-g", "-f", "best[ext=mp4]/best", watch_url], capture_output=True, text=True)
+              stream_url = s_res.stdout.strip().splitlines()[0] if s_res.stdout.strip() else ""
+              if stream_url:
+                  lines.append(f"#EXTINF:-1,{title}\n{stream_url}\n")
+
+          with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+              f.writelines(lines)
+          print(f"Generated {OUTPUT_FILE}")
+          PYEOF
+
+      - name: Commit and push changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add YT_Playlist.m3u
+          git diff --staged --quiet || (git commit -m "Auto update YT playlist" && git push)
